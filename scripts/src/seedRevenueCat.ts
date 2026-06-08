@@ -23,7 +23,8 @@ const TIERS = [
     duration: "P1W",
     packageIdentifier: "$rc_weekly",
     packageDisplayName: "Weekly",
-    priceMicros: 990000,
+    priceMicros: 4990000,
+    currency: "EUR",
   },
   {
     label: "Monthly",
