@@ -34,9 +34,18 @@ export async function rcPatch<T>(path: string, body: unknown): Promise<T> {
   return data as T;
 }
 
+export async function rcDelete(path: string): Promise<void> {
+  const raw = await connectors.proxy("revenuecat", path, { method: "DELETE" }) as Response;
+  if (!raw.ok) {
+    const text = await raw.text();
+    throw new Error(`DELETE ${path} failed: ${text}`);
+  }
+}
+
 export async function rcPut<T>(path: string, body: unknown): Promise<T> {
   const raw = await connectors.proxy("revenuecat", path, {
     method: "PUT",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   }) as Response;
   const text = await raw.text();
