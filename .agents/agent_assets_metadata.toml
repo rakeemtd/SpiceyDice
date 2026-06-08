@@ -1,0 +1,14 @@
+uploads = []
+outputs = []
+
+[[generated]]
+id = "_kYKqAewpeiHxO_aquiBl"
+uri = "file://artifacts/mobile/assets/images/icon.png"
+type = "image"
+title = "truth dare dice icon"
+
+[[generated]]
+id = "a8MvJb2P2iLJ9lHOSw71s"
+uri = "file://artifacts/mobile/assets/images/dice-splash.png"
+type = "image"
+title = "dice splash background"
