@@ -1,6 +1,6 @@
 import Constants from "expo-constants";
-import React, { createContext, useContext } from "react";
-import { Platform } from "react-native";
+import React, { createContext, useContext, useState } from "react";
+import { NativeModules, Platform } from "react-native";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import type { PurchasesPackage } from "react-native-purchases";
 
@@ -15,7 +15,8 @@ try {
   Purchases = null;
 }
 
-const isNativeAvailable = !!Purchases;
+// The JS module loads on web too, so also verify the native bridge exists
+export const isNativeAvailable = !!Purchases && !!NativeModules.RNPurchases;
 
 const REVENUECAT_TEST_API_KEY = process.env.EXPO_PUBLIC_REVENUECAT_TEST_API_KEY;
 const REVENUECAT_IOS_API_KEY = process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY;
@@ -27,20 +28,17 @@ function getRevenueCatApiKey() {
   if (!REVENUECAT_TEST_API_KEY || !REVENUECAT_IOS_API_KEY || !REVENUECAT_ANDROID_API_KEY) {
     throw new Error("RevenueCat Public API Keys not found");
   }
-
   if (__DEV__ || Platform.OS === "web" || Constants.executionEnvironment === "storeClient") {
     return REVENUECAT_TEST_API_KEY;
   }
-
   if (Platform.OS === "ios") return REVENUECAT_IOS_API_KEY;
   if (Platform.OS === "android") return REVENUECAT_ANDROID_API_KEY;
-
   return REVENUECAT_TEST_API_KEY;
 }
 
 export function initializeRevenueCat() {
   if (!isNativeAvailable || !Purchases) {
-    console.log("RevenueCat: native module not available (web/Expo Go preview mode)");
+    console.log("RevenueCat: native module not available (web/preview mode)");
     return;
   }
   const apiKey = getRevenueCatApiKey();
@@ -50,6 +48,8 @@ export function initializeRevenueCat() {
 }
 
 function useSubscriptionContext() {
+  const [simulatedSubscribed, setSimulatedSubscribed] = useState(false);
+
   const customerInfoQuery = useQuery({
     queryKey: ["revenuecat", "customer-info"],
     queryFn: async () => {
@@ -85,13 +85,20 @@ function useSubscriptionContext() {
     onSuccess: () => customerInfoQuery.refetch(),
   });
 
-  const isSubscribed =
+  const realSubscribed =
     customerInfoQuery.data?.entitlements.active?.[REVENUECAT_ENTITLEMENT_IDENTIFIER] !== undefined;
+  const isSubscribed = realSubscribed || simulatedSubscribed;
+
+  const simulatePurchase = () => setSimulatedSubscribed(true);
+  const resetSimulation = () => setSimulatedSubscribed(false);
 
   return {
     customerInfo: customerInfoQuery.data,
     offerings: offeringsQuery.data,
     isSubscribed,
+    isSimulated: simulatedSubscribed,
+    simulatePurchase,
+    resetSimulation,
     isLoading: customerInfoQuery.isLoading || offeringsQuery.isLoading,
     purchase: purchaseMutation.mutateAsync,
     restore: restoreMutation.mutateAsync,

@@ -18,7 +18,7 @@ import { PurchasesPackage } from "react-native-purchases";
 
 import { THEME_COLORS } from "@/constants/themeColors";
 import { useGame } from "@/context/GameContext";
-import { useSubscription } from "@/lib/revenuecat";
+import { useSubscription, isNativeAvailable } from "@/lib/revenuecat";
 
 const FEATURES = [
   { icon: "fire", text: "Unlimited Spicy 18+ challenges" },
@@ -33,6 +33,12 @@ const TIER_INFO: Record<string, { label: string; badge?: string; color: string }
   "$rc_monthly": { label: "Monthly", badge: "Most Popular", color: "#7C4DFF" },
   "$rc_annual": { label: "Annual", badge: "Best Value", color: "#FF6D00" },
 };
+
+const MOCK_PLANS = [
+  { id: "$rc_weekly", label: "Weekly", price: "€0.99 / week", color: "#FF6B9D" },
+  { id: "$rc_monthly", label: "Monthly", price: "€4.99 / month", badge: "Most Popular", color: "#7C4DFF" },
+  { id: "$rc_annual", label: "Annual", price: "€9.99 / year", badge: "Best Value", color: "#FF6D00" },
+];
 
 function ConfirmModal({
   visible,
@@ -91,25 +97,86 @@ function ConfirmModal({
   );
 }
 
+function SimulateConfirmModal({
+  visible,
+  planId,
+  onConfirm,
+  onCancel,
+}: {
+  visible: boolean;
+  planId: string | null;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  if (!planId) return null;
+  const plan = MOCK_PLANS.find((p) => p.id === planId);
+  if (!plan) return null;
+  return (
+    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent>
+      <View style={styles.modalOverlay}>
+        <View style={styles.modalCard}>
+          <Text style={styles.modalTitle}>Confirm Purchase</Text>
+          <Text style={styles.modalBody}>
+            You're about to unlock{" "}
+            <Text style={[styles.modalHighlight, { color: plan.color }]}>Premium</Text> with the{" "}
+            <Text style={[styles.modalHighlight, { color: plan.color }]}>{plan.label}</Text> plan
+            for <Text style={styles.modalHighlight}>{plan.price}</Text>.
+          </Text>
+          <Text style={styles.modalNote}>
+            Preview mode — no real charge. On device this uses the real store.
+          </Text>
+          <View style={styles.modalButtons}>
+            <TouchableOpacity
+              onPress={onCancel}
+              style={[styles.modalBtn, styles.modalBtnCancel]}
+            >
+              <Text style={styles.modalBtnCancelText}>Cancel</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={onConfirm}
+              style={[styles.modalBtn, { backgroundColor: plan.color }]}
+            >
+              <Text style={styles.modalBtnConfirmText}>Confirm</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 export default function PaywallScreen() {
   const insets = useSafeAreaInsets();
   const { theme } = useGame();
   const tc = THEME_COLORS[theme];
-  const { offerings, isLoading, purchase, isPurchasing, restore, isRestoring } = useSubscription();
+  const { offerings, isLoading, purchase, isPurchasing, restore, isRestoring, simulatePurchase } = useSubscription();
   const [selectedPkg, setSelectedPkg] = useState<PurchasesPackage | null>(null);
+  const [selectedMockId, setSelectedMockId] = useState<string | null>(null);
   const [showConfirm, setShowConfirm] = useState(false);
+  const [showSimulateConfirm, setShowSimulateConfirm] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const packages = offerings?.current?.availablePackages ?? [];
+  const showMock = !isNativeAvailable;
 
   const handleSelect = (pkg: PurchasesPackage) => {
     setSelectedPkg(pkg);
     setErrorMsg(null);
   };
 
+  const handleMockSelect = (id: string) => {
+    setSelectedMockId(id);
+    setErrorMsg(null);
+  };
+
   const handlePurchasePress = () => {
-    if (!selectedPkg) return;
-    setShowConfirm(true);
+    if (showMock) {
+      if (!selectedMockId) return;
+      setShowSimulateConfirm(true);
+    } else {
+      if (!selectedPkg) return;
+      setShowConfirm(true);
+    }
   };
 
   const handleConfirm = async () => {
@@ -126,6 +193,12 @@ export default function PaywallScreen() {
     }
   };
 
+  const handleSimulateConfirm = () => {
+    setShowSimulateConfirm(false);
+    simulatePurchase();
+    router.back();
+  };
+
   const handleRestore = async () => {
     try {
       await restore();
@@ -138,6 +211,7 @@ export default function PaywallScreen() {
     return TIER_INFO[pkg.identifier] ?? { label: pkg.product.title, color: "#7C4DFF" };
   };
 
+  const isCtaEnabled = showMock ? !!selectedMockId : !!selectedPkg;
   const bottomPad = Platform.OS === "web" ? 34 : insets.bottom;
 
   return (
@@ -160,6 +234,16 @@ export default function PaywallScreen() {
           </Text>
         </LinearGradient>
 
+        {/* Preview mode banner */}
+        {showMock && (
+          <View style={styles.previewBanner}>
+            <MaterialCommunityIcons name="information-outline" size={15} color="#a78bfa" />
+            <Text style={styles.previewBannerText}>
+              Preview mode — select a plan and confirm to unlock for this session.
+            </Text>
+          </View>
+        )}
+
         {/* Features */}
         <View style={styles.featuresCard}>
           {FEATURES.map((f, i) => (
@@ -179,59 +263,110 @@ export default function PaywallScreen() {
         {/* Pricing Tiers */}
         <Text style={styles.sectionLabel}>Choose your plan</Text>
 
-        {isLoading ? (
-          <ActivityIndicator color={tc.primary} size="large" style={{ marginVertical: 32 }} />
-        ) : packages.length === 0 ? (
-          <Text style={styles.emptyText}>No plans available at the moment.</Text>
-        ) : (
+        {/* Native plans */}
+        {!showMock && (
+          isLoading ? (
+            <ActivityIndicator color={tc.primary} size="large" style={{ marginVertical: 32 }} />
+          ) : packages.length === 0 ? (
+            <Text style={styles.emptyText}>No plans available at the moment.</Text>
+          ) : (
+            <View style={styles.tiersContainer}>
+              {packages.map((pkg) => {
+                const info = getTierInfo(pkg);
+                const isSelected = selectedPkg?.identifier === pkg.identifier;
+                return (
+                  <Pressable
+                    key={pkg.identifier}
+                    onPress={() => handleSelect(pkg)}
+                    style={({ pressed }) => [
+                      styles.tierCard,
+                      {
+                        borderColor: isSelected ? info.color : "rgba(255,255,255,0.1)",
+                        backgroundColor: isSelected ? info.color + "18" : "rgba(255,255,255,0.04)",
+                        transform: [{ scale: pressed ? 0.98 : 1 }],
+                      },
+                    ]}
+                  >
+                    <View style={styles.tierLeft}>
+                      <View style={styles.tierLabelRow}>
+                        <Text style={[styles.tierName, { color: isSelected ? info.color : "#fff" }]}>
+                          {info.label}
+                        </Text>
+                        {info.badge && (
+                          <View style={[styles.badge, { backgroundColor: info.color }]}>
+                            <Text style={styles.badgeText}>{info.badge}</Text>
+                          </View>
+                        )}
+                      </View>
+                      <Text style={styles.tierProductName}>{pkg.product.title}</Text>
+                    </View>
+                    <View style={styles.tierRight}>
+                      <Text style={[styles.tierPrice, { color: isSelected ? info.color : "#fff" }]}>
+                        {pkg.product.priceString}
+                      </Text>
+                      <View
+                        style={[
+                          styles.radioCircle,
+                          {
+                            borderColor: isSelected ? info.color : "rgba(255,255,255,0.3)",
+                            backgroundColor: isSelected ? info.color : "transparent",
+                          },
+                        ]}
+                      >
+                        {isSelected && <MaterialCommunityIcons name="check" size={12} color="#fff" />}
+                      </View>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )
+        )}
+
+        {/* Mock plans for preview/web */}
+        {showMock && (
           <View style={styles.tiersContainer}>
-            {packages.map((pkg) => {
-              const info = getTierInfo(pkg);
-              const isSelected = selectedPkg?.identifier === pkg.identifier;
+            {MOCK_PLANS.map((plan) => {
+              const isSelected = selectedMockId === plan.id;
               return (
                 <Pressable
-                  key={pkg.identifier}
-                  onPress={() => handleSelect(pkg)}
+                  key={plan.id}
+                  onPress={() => handleMockSelect(plan.id)}
                   style={({ pressed }) => [
                     styles.tierCard,
                     {
-                      borderColor: isSelected ? info.color : "rgba(255,255,255,0.1)",
-                      backgroundColor: isSelected
-                        ? info.color + "18"
-                        : "rgba(255,255,255,0.04)",
+                      borderColor: isSelected ? plan.color : "rgba(255,255,255,0.1)",
+                      backgroundColor: isSelected ? plan.color + "18" : "rgba(255,255,255,0.04)",
                       transform: [{ scale: pressed ? 0.98 : 1 }],
                     },
                   ]}
                 >
                   <View style={styles.tierLeft}>
                     <View style={styles.tierLabelRow}>
-                      <Text style={[styles.tierName, { color: isSelected ? info.color : "#fff" }]}>
-                        {info.label}
+                      <Text style={[styles.tierName, { color: isSelected ? plan.color : "#fff" }]}>
+                        {plan.label}
                       </Text>
-                      {info.badge && (
-                        <View style={[styles.badge, { backgroundColor: info.color }]}>
-                          <Text style={styles.badgeText}>{info.badge}</Text>
+                      {plan.badge && (
+                        <View style={[styles.badge, { backgroundColor: plan.color }]}>
+                          <Text style={styles.badgeText}>{plan.badge}</Text>
                         </View>
                       )}
                     </View>
-                    <Text style={styles.tierProductName}>{pkg.product.title}</Text>
                   </View>
                   <View style={styles.tierRight}>
-                    <Text style={[styles.tierPrice, { color: isSelected ? info.color : "#fff" }]}>
-                      {pkg.product.priceString}
+                    <Text style={[styles.tierPrice, { color: isSelected ? plan.color : "#fff" }]}>
+                      {plan.price}
                     </Text>
                     <View
                       style={[
                         styles.radioCircle,
                         {
-                          borderColor: isSelected ? info.color : "rgba(255,255,255,0.3)",
-                          backgroundColor: isSelected ? info.color : "transparent",
+                          borderColor: isSelected ? plan.color : "rgba(255,255,255,0.3)",
+                          backgroundColor: isSelected ? plan.color : "transparent",
                         },
                       ]}
                     >
-                      {isSelected && (
-                        <MaterialCommunityIcons name="check" size={12} color="#fff" />
-                      )}
+                      {isSelected && <MaterialCommunityIcons name="check" size={12} color="#fff" />}
                     </View>
                   </View>
                 </Pressable>
@@ -250,15 +385,15 @@ export default function PaywallScreen() {
         {/* CTA Button */}
         <Pressable
           onPress={handlePurchasePress}
-          disabled={!selectedPkg || isPurchasing || isLoading}
+          disabled={!isCtaEnabled || isPurchasing || isLoading}
           style={({ pressed }) => [
             styles.ctaShadow,
-            { shadowColor: selectedPkg ? tc.buttonGlow : "transparent" },
+            { shadowColor: isCtaEnabled ? tc.buttonGlow : "transparent" },
             pressed && { opacity: 0.85 },
           ]}
         >
           <LinearGradient
-            colors={selectedPkg ? tc.buttonGradient : ["#333", "#444"]}
+            colors={isCtaEnabled ? tc.buttonGradient : ["#333", "#444"]}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
             style={styles.ctaButton}
@@ -270,29 +405,41 @@ export default function PaywallScreen() {
           </LinearGradient>
         </Pressable>
 
-        {/* Restore */}
-        <TouchableOpacity
-          onPress={handleRestore}
-          disabled={isRestoring}
-          style={styles.restoreBtn}
-        >
-          <Text style={styles.restoreText}>
-            {isRestoring ? "Restoring..." : "Restore Purchases"}
-          </Text>
-        </TouchableOpacity>
+        {/* Restore (native only) */}
+        {!showMock && (
+          <TouchableOpacity
+            onPress={handleRestore}
+            disabled={isRestoring}
+            style={styles.restoreBtn}
+          >
+            <Text style={styles.restoreText}>
+              {isRestoring ? "Restoring..." : "Restore Purchases"}
+            </Text>
+          </TouchableOpacity>
+        )}
 
         <Text style={styles.legalText}>
-          Payment will be charged to your account. Subscriptions renew automatically unless cancelled
-          at least 24 hours before the end of the period.
+          {showMock
+            ? "On a real device, payment is charged to your account via the App Store or Google Play."
+            : "Payment will be charged to your account. Subscriptions renew automatically unless cancelled at least 24 hours before the end of the period."}
         </Text>
       </ScrollView>
 
+      {/* Native confirm modal */}
       <ConfirmModal
         visible={showConfirm}
         pkg={selectedPkg}
         onConfirm={handleConfirm}
         onCancel={() => setShowConfirm(false)}
         isPurchasing={isPurchasing}
+      />
+
+      {/* Preview simulate confirm modal */}
+      <SimulateConfirmModal
+        visible={showSimulateConfirm}
+        planId={selectedMockId}
+        onConfirm={handleSimulateConfirm}
+        onCancel={() => setShowSimulateConfirm(false)}
       />
     </View>
   );
@@ -330,6 +477,26 @@ const styles = StyleSheet.create({
     color: "rgba(180, 160, 255, 0.8)",
     textAlign: "center",
     lineHeight: 22,
+  },
+  previewBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginHorizontal: 20,
+    marginTop: 4,
+    marginBottom: 8,
+    backgroundColor: "rgba(124,77,255,0.12)",
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "rgba(124,77,255,0.25)",
+    padding: 10,
+  },
+  previewBannerText: {
+    flex: 1,
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    color: "#a78bfa",
+    lineHeight: 17,
   },
   featuresCard: {
     marginHorizontal: 20,
@@ -484,7 +651,6 @@ const styles = StyleSheet.create({
     textAlign: "center",
     marginVertical: 32,
   },
-  // Modal
   modalOverlay: {
     flex: 1,
     backgroundColor: "rgba(0,0,0,0.75)",
