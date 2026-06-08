@@ -23,12 +23,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { THEME_COLORS, ThemeKey } from '@/constants/themeColors';
 import { useGame } from '@/context/GameContext';
+import { useSubscription } from '@/lib/revenuecat';
 
 const DICE_ICONS = ['dice-1', 'dice-2', 'dice-3', 'dice-4', 'dice-5', 'dice-6'] as const;
 
 export default function GameScreen() {
   const insets = useSafeAreaInsets();
   const { theme, setTheme, challenges, setCurrentChallenge } = useGame();
+  const { isSubscribed } = useSubscription();
   const tc = THEME_COLORS[theme];
 
   const [displayText, setDisplayText] = useState('');
@@ -97,6 +99,10 @@ export default function GameScreen() {
   const handleThemeSwitch = useCallback(
     (newTheme: ThemeKey) => {
       if (newTheme === theme) return;
+      if (newTheme === 'spicy' && !isSubscribed) {
+        router.push('/paywall');
+        return;
+      }
       setTheme(newTheme);
       setHasRolled(false);
       setDisplayText('');
@@ -105,7 +111,7 @@ export default function GameScreen() {
         Haptics.selectionAsync();
       }
     },
-    [theme, setTheme, setCurrentChallenge],
+    [theme, setTheme, setCurrentChallenge, isSubscribed],
   );
 
   const diceStyle = useAnimatedStyle(() => ({
@@ -179,6 +185,9 @@ export default function GameScreen() {
             >
               Spicy
             </Text>
+            {!isSubscribed && (
+              <MaterialCommunityIcons name="lock" size={12} color={theme === 'spicy' ? '#fff' : THEME_COLORS.spicy.primary} />
+            )}
           </TouchableOpacity>
         </View>
       </View>
@@ -285,16 +294,29 @@ export default function GameScreen() {
           </LinearGradient>
         </Pressable>
 
-        <TouchableOpacity
-          onPress={() => router.push('/customize')}
-          style={styles.customizeLink}
-          activeOpacity={0.7}
-        >
-          <MaterialCommunityIcons name="pencil-plus-outline" size={16} color={tc.textMuted} />
-          <Text style={[styles.customizeLinkText, { color: tc.textMuted }]}>
-            Customize Challenges
-          </Text>
-        </TouchableOpacity>
+        <View style={styles.bottomLinks}>
+          <TouchableOpacity
+            onPress={() => router.push('/customize')}
+            style={styles.customizeLink}
+            activeOpacity={0.7}
+          >
+            <MaterialCommunityIcons name="pencil-plus-outline" size={16} color={tc.textMuted} />
+            <Text style={[styles.customizeLinkText, { color: tc.textMuted }]}>
+              Customize
+            </Text>
+          </TouchableOpacity>
+
+          {!isSubscribed && (
+            <TouchableOpacity
+              onPress={() => router.push('/paywall')}
+              style={styles.premiumLink}
+              activeOpacity={0.7}
+            >
+              <MaterialCommunityIcons name="crown" size={16} color="#FFD700" />
+              <Text style={styles.premiumLinkText}>Go Premium</Text>
+            </TouchableOpacity>
+          )}
+        </View>
       </View>
     </View>
   );
@@ -442,6 +464,11 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_700Bold',
     letterSpacing: 0.3,
   },
+  bottomLinks: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 24,
+  },
   customizeLink: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -451,5 +478,21 @@ const styles = StyleSheet.create({
   customizeLinkText: {
     fontSize: 14,
     fontFamily: 'Inter_500Medium',
+  },
+  premiumLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,215,0,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,215,0,0.3)',
+  },
+  premiumLinkText: {
+    fontSize: 14,
+    fontFamily: 'Inter_600SemiBold',
+    color: '#FFD700',
   },
 });

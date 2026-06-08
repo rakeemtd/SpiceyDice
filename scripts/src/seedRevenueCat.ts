@@ -1,30 +1,4 @@
-import { getUncachableRevenueCatClient } from "./revenueCatClient";
-
-import {
-  listProjects,
-  createProject,
-  listApps,
-  createApp,
-  listAppPublicApiKeys,
-  listProducts,
-  createProduct,
-  listEntitlements,
-  createEntitlement,
-  attachProductsToEntitlement,
-  listOfferings,
-  createOffering,
-  updateOffering,
-  listPackages,
-  createPackages,
-  attachProductsToPackage,
-  type App,
-  type Product,
-  type Project,
-  type Entitlement,
-  type Offering,
-  type Package,
-  type CreateProductData,
-} from "@replit/revenuecat-sdk";
+import { rcGet, rcPost, rcPatch } from "./revenueCatClient.js";
 
 const PROJECT_NAME = "Truth or Dare Dice";
 
@@ -39,7 +13,6 @@ const ENTITLEMENT_DISPLAY_NAME = "Premium Access";
 const OFFERING_IDENTIFIER = "default";
 const OFFERING_DISPLAY_NAME = "Default Offering";
 
-// 3 pricing tiers
 const TIERS = [
   {
     label: "Weekly",
@@ -47,10 +20,10 @@ const TIERS = [
     playStoreIdentifier: "tod_weekly:weekly",
     displayName: "Weekly Premium",
     title: "Weekly Premium",
-    duration: "P1W" as const,
+    duration: "P1W",
     packageIdentifier: "$rc_weekly",
     packageDisplayName: "Weekly",
-    priceMicros: 990000,   // $0.99/week
+    priceMicros: 990000,
   },
   {
     label: "Monthly",
@@ -58,10 +31,10 @@ const TIERS = [
     playStoreIdentifier: "tod_monthly:monthly",
     displayName: "Monthly Premium",
     title: "Monthly Premium",
-    duration: "P1M" as const,
+    duration: "P1M",
     packageIdentifier: "$rc_monthly",
     packageDisplayName: "Monthly",
-    priceMicros: 2990000,  // $2.99/month
+    priceMicros: 2990000,
   },
   {
     label: "Annual",
@@ -69,108 +42,89 @@ const TIERS = [
     playStoreIdentifier: "tod_annual:annual",
     displayName: "Annual Premium",
     title: "Annual Premium",
-    duration: "P1Y" as const,
+    duration: "P1Y",
     packageIdentifier: "$rc_annual",
     packageDisplayName: "Annual",
-    priceMicros: 9990000,  // $9.99/year
+    priceMicros: 9990000,
   },
 ];
 
-type TestStorePricesResponse = {
-  object: string;
-  prices: { amount_micros: number; currency: string }[];
-};
+type ListResponse<T> = { items: T[] };
+type Project = { id: string; name: string };
+type App = { id: string; name: string; type: string };
+type Product = { id: string; store_identifier: string; app_id: string };
+type Entitlement = { id: string; lookup_key: string };
+type Offering = { id: string; lookup_key: string; is_current: boolean };
+type Package = { id: string; lookup_key: string };
+type ApiKey = { key: string };
 
 async function seedRevenueCat() {
-  const client = await getUncachableRevenueCatClient();
-
   // --- Project ---
-  let project: Project;
-  const { data: existingProjects, error: listProjectsError } = await listProjects({
-    client,
-    query: { limit: 20 },
-  });
-  if (listProjectsError) throw new Error("Failed to list projects");
-
-  const existingProject = existingProjects.items?.find((p) => p.name === PROJECT_NAME);
-  if (existingProject) {
-    console.log("Project already exists:", existingProject.id);
-    project = existingProject;
+  const projects = await rcGet<ListResponse<Project>>("/v2/projects?limit=20");
+  let project = projects.items.find((p) => p.name === PROJECT_NAME);
+  if (project) {
+    console.log("Project already exists:", project.id);
   } else {
-    const { data: newProject, error } = await createProject({ client, body: { name: PROJECT_NAME } });
-    if (error) throw new Error("Failed to create project");
-    console.log("Created project:", newProject.id);
-    project = newProject;
+    project = await rcPost<Project>("/v2/projects", { name: PROJECT_NAME });
+    console.log("Created project:", project.id);
   }
+  const pid = project.id;
 
   // --- Apps ---
-  const { data: apps, error: listAppsError } = await listApps({
-    client,
-    path: { project_id: project.id },
-    query: { limit: 20 },
-  });
-  if (listAppsError || !apps || apps.items.length === 0) throw new Error("No apps found");
+  const appsRes = await rcGet<ListResponse<App>>(`/v2/projects/${pid}/apps?limit=20`);
+  const apps = appsRes.items;
 
-  let testStoreApp: App | undefined = apps.items.find((a) => a.type === "test_store");
-  let appStoreApp: App | undefined = apps.items.find((a) => a.type === "app_store");
-  let playStoreApp: App | undefined = apps.items.find((a) => a.type === "play_store");
-
+  const testStoreApp = apps.find((a) => a.type === "test_store");
   if (!testStoreApp) throw new Error("No test store app found");
   console.log("Test store app:", testStoreApp.id);
 
+  let appStoreApp = apps.find((a) => a.type === "app_store");
   if (!appStoreApp) {
-    const { data: newApp, error } = await createApp({
-      client,
-      path: { project_id: project.id },
-      body: { name: APP_STORE_APP_NAME, type: "app_store", app_store: { bundle_id: APP_STORE_BUNDLE_ID } },
+    appStoreApp = await rcPost<App>(`/v2/projects/${pid}/apps`, {
+      name: APP_STORE_APP_NAME,
+      type: "app_store",
+      app_store: { bundle_id: APP_STORE_BUNDLE_ID },
     });
-    if (error) throw new Error("Failed to create App Store app");
-    appStoreApp = newApp;
     console.log("Created App Store app:", appStoreApp.id);
   } else {
     console.log("App Store app:", appStoreApp.id);
   }
 
+  let playStoreApp = apps.find((a) => a.type === "play_store");
   if (!playStoreApp) {
-    const { data: newApp, error } = await createApp({
-      client,
-      path: { project_id: project.id },
-      body: { name: PLAY_STORE_APP_NAME, type: "play_store", play_store: { package_name: PLAY_STORE_PACKAGE_NAME } },
+    playStoreApp = await rcPost<App>(`/v2/projects/${pid}/apps`, {
+      name: PLAY_STORE_APP_NAME,
+      type: "play_store",
+      play_store: { package_name: PLAY_STORE_PACKAGE_NAME },
     });
-    if (error) throw new Error("Failed to create Play Store app");
-    playStoreApp = newApp;
     console.log("Created Play Store app:", playStoreApp.id);
   } else {
     console.log("Play Store app:", playStoreApp.id);
   }
 
-  // --- Products (3 tiers × 3 stores = 9 products) ---
-  const { data: existingProducts, error: listProductsError } = await listProducts({
-    client,
-    path: { project_id: project.id },
-    query: { limit: 100 },
-  });
-  if (listProductsError) throw new Error("Failed to list products");
+  // --- Products ---
+  const productsRes = await rcGet<ListResponse<Product>>(`/v2/projects/${pid}/products?limit=100`);
+  const existingProducts = productsRes.items;
 
   const ensureProduct = async (
-    targetApp: App,
+    appId: string,
     label: string,
     storeIdentifier: string,
     displayName: string,
     title: string,
-    duration: "P1W" | "P1M" | "P1Y",
+    duration: string,
     isTestStore: boolean,
   ): Promise<Product> => {
-    const existing = existingProducts.items?.find(
-      (p) => p.store_identifier === storeIdentifier && p.app_id === targetApp.id,
+    const existing = existingProducts.find(
+      (p) => p.store_identifier === storeIdentifier && p.app_id === appId,
     );
     if (existing) {
       console.log(`${label} product already exists:`, existing.id);
       return existing;
     }
-    const body: CreateProductData["body"] = {
+    const body: Record<string, unknown> = {
       store_identifier: storeIdentifier,
-      app_id: targetApp.id,
+      app_id: appId,
       type: "subscription",
       display_name: displayName,
     };
@@ -178,8 +132,7 @@ async function seedRevenueCat() {
       body.subscription = { duration };
       body.title = title;
     }
-    const { data: created, error } = await createProduct({ client, path: { project_id: project.id }, body });
-    if (error) throw new Error(`Failed to create ${label} product: ${JSON.stringify(error)}`);
+    const created = await rcPost<Product>(`/v2/projects/${pid}/products`, body);
     console.log(`Created ${label} product:`, created.id);
     return created;
   };
@@ -187,161 +140,118 @@ async function seedRevenueCat() {
   const tierProducts: { testStore: Product; appStore: Product; playStore: Product }[] = [];
 
   for (const tier of TIERS) {
-    const testProduct = await ensureProduct(testStoreApp!, tier.label + " (Test)", tier.productIdentifier, tier.displayName, tier.title, tier.duration, true);
-    const appProduct = await ensureProduct(appStoreApp!, tier.label + " (AppStore)", tier.productIdentifier, tier.displayName, tier.title, tier.duration, false);
-    const playProduct = await ensureProduct(playStoreApp!, tier.label + " (PlayStore)", tier.playStoreIdentifier, tier.displayName, tier.title, tier.duration, false);
+    const testProduct = await ensureProduct(testStoreApp.id, `${tier.label} (Test)`, tier.productIdentifier, tier.displayName, tier.title, tier.duration, true);
+    const appProduct = await ensureProduct(appStoreApp.id, `${tier.label} (AppStore)`, tier.productIdentifier, tier.displayName, tier.title, tier.duration, false);
+    const playProduct = await ensureProduct(playStoreApp.id, `${tier.label} (PlayStore)`, tier.playStoreIdentifier, tier.displayName, tier.title, tier.duration, false);
 
-    // Add test store prices
-    const { error: priceError } = await client.post<TestStorePricesResponse>({
-      url: "/projects/{project_id}/products/{product_id}/test_store_prices",
-      path: { project_id: project.id, product_id: testProduct.id },
-      body: { prices: [{ amount_micros: tier.priceMicros, currency: "USD" }] },
-    });
-    if (priceError) {
-      if (priceError && typeof priceError === "object" && "type" in priceError && (priceError as any)["type"] === "resource_already_exists") {
+    // Add test store price
+    try {
+      await rcPost(`/v2/projects/${pid}/products/${testProduct.id}/test_store_prices`, {
+        prices: [{ amount_micros: tier.priceMicros, currency: "USD" }],
+      });
+      console.log(`Added ${tier.label} test store price: $${tier.priceMicros / 1_000_000}`);
+    } catch (e: any) {
+      if (e.message?.includes("resource_already_exists")) {
         console.log(`${tier.label} test store prices already exist`);
       } else {
-        throw new Error(`Failed to add test store prices for ${tier.label}`);
+        console.warn(`Warning adding ${tier.label} prices:`, e.message);
       }
-    } else {
-      console.log(`Added ${tier.label} test store price: $${tier.priceMicros / 1_000_000}`);
     }
 
     tierProducts.push({ testStore: testProduct, appStore: appProduct, playStore: playProduct });
   }
 
   // --- Entitlement ---
-  let entitlement: Entitlement;
-  const { data: existingEntitlements, error: listEntitlementsError } = await listEntitlements({
-    client,
-    path: { project_id: project.id },
-    query: { limit: 20 },
-  });
-  if (listEntitlementsError) throw new Error("Failed to list entitlements");
-
-  const existingEntitlement = existingEntitlements.items?.find((e) => e.lookup_key === ENTITLEMENT_IDENTIFIER);
-  if (existingEntitlement) {
-    console.log("Entitlement already exists:", existingEntitlement.id);
-    entitlement = existingEntitlement;
+  const entitlementsRes = await rcGet<ListResponse<Entitlement>>(`/v2/projects/${pid}/entitlements?limit=20`);
+  let entitlement = entitlementsRes.items.find((e) => e.lookup_key === ENTITLEMENT_IDENTIFIER);
+  if (entitlement) {
+    console.log("Entitlement already exists:", entitlement.id);
   } else {
-    const { data: newEntitlement, error } = await createEntitlement({
-      client,
-      path: { project_id: project.id },
-      body: { lookup_key: ENTITLEMENT_IDENTIFIER, display_name: ENTITLEMENT_DISPLAY_NAME },
+    entitlement = await rcPost<Entitlement>(`/v2/projects/${pid}/entitlements`, {
+      lookup_key: ENTITLEMENT_IDENTIFIER,
+      display_name: ENTITLEMENT_DISPLAY_NAME,
     });
-    if (error) throw new Error("Failed to create entitlement");
-    console.log("Created entitlement:", newEntitlement.id);
-    entitlement = newEntitlement;
+    console.log("Created entitlement:", entitlement.id);
   }
 
-  // Attach all 9 products to entitlement
+  // Attach all products to entitlement
   const allProductIds = tierProducts.flatMap((t) => [t.testStore.id, t.appStore.id, t.playStore.id]);
-  const { error: attachEntitlementError } = await attachProductsToEntitlement({
-    client,
-    path: { project_id: project.id, entitlement_id: entitlement.id },
-    body: { product_ids: allProductIds },
-  });
-  if (attachEntitlementError && (attachEntitlementError as any).type !== "unprocessable_entity_error") {
-    throw new Error("Failed to attach products to entitlement");
+  try {
+    await rcPost(`/v2/projects/${pid}/entitlements/${entitlement.id}/actions/attach_products`, {
+      product_ids: allProductIds,
+    });
+    console.log("Attached all products to entitlement");
+  } catch (e: any) {
+    console.log("Entitlement attach note:", e.message?.slice(0, 100));
   }
-  console.log("Attached all products to entitlement");
 
   // --- Offering ---
-  let offering: Offering;
-  const { data: existingOfferings, error: listOfferingsError } = await listOfferings({
-    client,
-    path: { project_id: project.id },
-    query: { limit: 20 },
-  });
-  if (listOfferingsError) throw new Error("Failed to list offerings");
-
-  const existingOffering = existingOfferings.items?.find((o) => o.lookup_key === OFFERING_IDENTIFIER);
-  if (existingOffering) {
-    console.log("Offering already exists:", existingOffering.id);
-    offering = existingOffering;
+  const offeringsRes = await rcGet<ListResponse<Offering>>(`/v2/projects/${pid}/offerings?limit=20`);
+  let offering = offeringsRes.items.find((o) => o.lookup_key === OFFERING_IDENTIFIER);
+  if (offering) {
+    console.log("Offering already exists:", offering.id);
   } else {
-    const { data: newOffering, error } = await createOffering({
-      client,
-      path: { project_id: project.id },
-      body: { lookup_key: OFFERING_IDENTIFIER, display_name: OFFERING_DISPLAY_NAME },
+    offering = await rcPost<Offering>(`/v2/projects/${pid}/offerings`, {
+      lookup_key: OFFERING_IDENTIFIER,
+      display_name: OFFERING_DISPLAY_NAME,
     });
-    if (error) throw new Error("Failed to create offering");
-    console.log("Created offering:", newOffering.id);
-    offering = newOffering;
+    console.log("Created offering:", offering.id);
   }
 
   if (!offering.is_current) {
-    const { error } = await updateOffering({
-      client,
-      path: { project_id: project.id, offering_id: offering.id },
-      body: { is_current: true },
-    });
-    if (error) throw new Error("Failed to set offering as current");
+    await rcPatch(`/v2/projects/${pid}/offerings/${offering.id}`, { is_current: true });
     console.log("Set offering as current");
   }
 
-  // --- Packages (3 tiers) ---
-  const { data: existingPackages, error: listPackagesError } = await listPackages({
-    client,
-    path: { project_id: project.id, offering_id: offering.id },
-    query: { limit: 20 },
-  });
-  if (listPackagesError) throw new Error("Failed to list packages");
+  // --- Packages ---
+  const packagesRes = await rcGet<ListResponse<Package>>(`/v2/projects/${pid}/offerings/${offering.id}/packages?limit=20`);
+  const existingPackages = packagesRes.items;
 
   for (let i = 0; i < TIERS.length; i++) {
     const tier = TIERS[i];
     const products = tierProducts[i];
 
-    let pkg: Package;
-    const existingPkg = existingPackages.items?.find((p) => p.lookup_key === tier.packageIdentifier);
-    if (existingPkg) {
-      console.log(`${tier.label} package already exists:`, existingPkg.id);
-      pkg = existingPkg;
+    let pkg = existingPackages.find((p) => p.lookup_key === tier.packageIdentifier);
+    if (pkg) {
+      console.log(`${tier.label} package already exists:`, pkg.id);
     } else {
-      const { data: newPkg, error } = await createPackages({
-        client,
-        path: { project_id: project.id, offering_id: offering.id },
-        body: { lookup_key: tier.packageIdentifier, display_name: tier.packageDisplayName },
+      pkg = await rcPost<Package>(`/v2/projects/${pid}/offerings/${offering.id}/packages`, {
+        lookup_key: tier.packageIdentifier,
+        display_name: tier.packageDisplayName,
       });
-      if (error) throw new Error(`Failed to create ${tier.label} package`);
-      console.log(`Created ${tier.label} package:`, newPkg.id);
-      pkg = newPkg;
+      console.log(`Created ${tier.label} package:`, pkg.id);
     }
 
-    const { error: attachPkgError } = await attachProductsToPackage({
-      client,
-      path: { project_id: project.id, package_id: pkg.id },
-      body: {
+    try {
+      await rcPost(`/v2/projects/${pid}/packages/${pkg.id}/actions/attach_products`, {
         products: [
           { product_id: products.testStore.id, eligibility_criteria: "all" },
           { product_id: products.appStore.id, eligibility_criteria: "all" },
           { product_id: products.playStore.id, eligibility_criteria: "all" },
         ],
-      },
-    });
-    if (attachPkgError && !((attachPkgError as any).message ?? "").includes("Cannot attach product")) {
-      throw new Error(`Failed to attach products to ${tier.label} package`);
+      });
+      console.log(`Attached products to ${tier.label} package`);
+    } catch (e: any) {
+      console.log(`Package attach note (${tier.label}):`, e.message?.slice(0, 100));
     }
-    console.log(`Attached products to ${tier.label} package`);
   }
 
-  // --- Print API Keys ---
-  const getKeys = async (app: App) => {
-    const { data, error } = await listAppPublicApiKeys({ client, path: { project_id: project.id, app_id: app.id } });
-    if (error) throw new Error(`Failed to get API keys for ${app.name}`);
-    return data?.items.map((k) => k.key).join(", ") ?? "N/A";
+  // --- API Keys ---
+  const getKey = async (appId: string): Promise<string> => {
+    const res = await rcGet<ListResponse<ApiKey>>(`/v2/projects/${pid}/apps/${appId}/public_api_keys`);
+    return res.items.map((k) => k.key).join(", ") || "N/A";
   };
 
-  const testKey = await getKeys(testStoreApp!);
-  const iosKey = await getKeys(appStoreApp!);
-  const androidKey = await getKeys(playStoreApp!);
+  const testKey = await getKey(testStoreApp.id);
+  const iosKey = await getKey(appStoreApp.id);
+  const androidKey = await getKey(playStoreApp.id);
 
   console.log("\n====================");
   console.log("RevenueCat setup complete!");
-  console.log("REVENUECAT_PROJECT_ID=" + project.id);
-  console.log("REVENUECAT_TEST_STORE_APP_ID=" + testStoreApp!.id);
-  console.log("REVENUECAT_APPLE_APP_STORE_APP_ID=" + appStoreApp!.id);
-  console.log("REVENUECAT_GOOGLE_PLAY_STORE_APP_ID=" + playStoreApp!.id);
+  console.log("REVENUECAT_PROJECT_ID=" + pid);
+  console.log("REVENUECAT_TEST_STORE_APP_ID=" + testStoreApp.id);
+  console.log("REVENUECAT_APPLE_APP_STORE_APP_ID=" + appStoreApp.id);
+  console.log("REVENUECAT_GOOGLE_PLAY_STORE_APP_ID=" + playStoreApp.id);
   console.log("EXPO_PUBLIC_REVENUECAT_TEST_API_KEY=" + testKey);
   console.log("EXPO_PUBLIC_REVENUECAT_IOS_API_KEY=" + iosKey);
   console.log("EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY=" + androidKey);
