@@ -1,10 +1,21 @@
 import Constants from "expo-constants";
 import React, { createContext, useContext } from "react";
-import { NativeModules, Platform } from "react-native";
-import Purchases, { PurchasesPackage } from "react-native-purchases";
+import { Platform } from "react-native";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import type { PurchasesPackage } from "react-native-purchases";
 
-const isNativeAvailable = !!NativeModules.RNPurchases;
+export type { PurchasesPackage };
+
+type PurchasesModule = typeof import("react-native-purchases").default;
+
+let Purchases: PurchasesModule | null = null;
+try {
+  Purchases = require("react-native-purchases").default;
+} catch {
+  Purchases = null;
+}
+
+const isNativeAvailable = !!Purchases;
 
 const REVENUECAT_TEST_API_KEY = process.env.EXPO_PUBLIC_REVENUECAT_TEST_API_KEY;
 const REVENUECAT_IOS_API_KEY = process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY;
@@ -28,8 +39,8 @@ function getRevenueCatApiKey() {
 }
 
 export function initializeRevenueCat() {
-  if (!isNativeAvailable) {
-    console.log("RevenueCat: native module not available (web/preview mode)");
+  if (!isNativeAvailable || !Purchases) {
+    console.log("RevenueCat: native module not available (web/Expo Go preview mode)");
     return;
   }
   const apiKey = getRevenueCatApiKey();
@@ -42,7 +53,7 @@ function useSubscriptionContext() {
   const customerInfoQuery = useQuery({
     queryKey: ["revenuecat", "customer-info"],
     queryFn: async () => {
-      if (!isNativeAvailable) return null;
+      if (!isNativeAvailable || !Purchases) return null;
       return Purchases.getCustomerInfo();
     },
     staleTime: 60 * 1000,
@@ -51,7 +62,7 @@ function useSubscriptionContext() {
   const offeringsQuery = useQuery({
     queryKey: ["revenuecat", "offerings"],
     queryFn: async () => {
-      if (!isNativeAvailable) return null;
+      if (!isNativeAvailable || !Purchases) return null;
       return Purchases.getOfferings();
     },
     staleTime: 300 * 1000,
@@ -59,7 +70,7 @@ function useSubscriptionContext() {
 
   const purchaseMutation = useMutation({
     mutationFn: async (pkg: PurchasesPackage) => {
-      if (!isNativeAvailable) throw new Error("Purchases not available on this platform");
+      if (!isNativeAvailable || !Purchases) throw new Error("Purchases not available — requires a development build");
       const { customerInfo } = await Purchases.purchasePackage(pkg);
       return customerInfo;
     },
@@ -68,7 +79,7 @@ function useSubscriptionContext() {
 
   const restoreMutation = useMutation({
     mutationFn: async () => {
-      if (!isNativeAvailable) throw new Error("Restore not available on this platform");
+      if (!isNativeAvailable || !Purchases) throw new Error("Restore not available — requires a development build");
       return Purchases.restorePurchases();
     },
     onSuccess: () => customerInfoQuery.refetch(),
