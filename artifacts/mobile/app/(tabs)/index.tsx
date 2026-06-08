@@ -296,7 +296,13 @@ export default function GameScreen() {
 
         <View style={styles.bottomLinks}>
           <TouchableOpacity
-            onPress={() => router.push('/customize')}
+            onPress={() => {
+              if (!isSubscribed) {
+                router.push('/paywall');
+                return;
+              }
+              router.push('/customize');
+            }}
             style={styles.customizeLink}
             activeOpacity={0.7}
           >
@@ -304,6 +310,9 @@ export default function GameScreen() {
             <Text style={[styles.customizeLinkText, { color: tc.textMuted }]}>
               Customize
             </Text>
+            {!isSubscribed && (
+              <MaterialCommunityIcons name="lock" size={12} color={tc.textMuted} />
+            )}
           </TouchableOpacity>
 
           {!isSubscribed && (
